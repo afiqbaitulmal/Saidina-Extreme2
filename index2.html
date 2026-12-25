@@ -1140,7 +1140,7 @@
   </div>
 
   <!-- ==================== MODAL INTERAKTIF SERBAGUNA ==================== -->
-  <div id="modalBg" class="modal-bg hidden" onclick="if(event.target===this && modalClosable) closeModal()">
+  <div id="modalBg" class="modal-bg hidden" onclick="handleModalBgClick(event)">
     <div id="modalBox" class="modal-box"></div>
   </div>
 
@@ -1220,6 +1220,7 @@
   let lastHighlightedTile = null;
   let isAnimating = false;
   let modalClosable = true;
+  let activeModalKind = null;
   let autoZoomEnabled = true;
   let selectedBuildQty = 1;
   let casinoSel = { bet: 500, mode: 'classic', choice: 'even' };
@@ -1813,6 +1814,7 @@
 
   /** Pindah ke pemain aktif seterusnya sambil menyemak `skipTurns` (Kat. 4 Zon Bencana). */
   function advanceTurn(sfx = 'turn') {
+    closeModal();
     G.hasRolledThisTurn = false;
     G.doubleStreak = 0;
     G.jailAttempts = 0;
@@ -2612,46 +2614,13 @@
     renderLogs();
     if (G.lastBanner && G.lastBanner.msg) showGameBanner(G.lastBanner.msg, G.lastBanner.type || 'info');
     updateTokenPositions();
-  }
 
-  function renderBoardVisuals() {
-    Object.entries(G.props).forEach(([idxStr, st]) => {
-      const idx = Number(idxStr);
-      const el = tileElements[idx];
-      if (!el) return;
-      el.classList.toggle('mortgaged', Boolean(st.mortgaged));
-      el.classList.toggle('frozen', (st.frozenRounds || 0) > 0);
-
-      const ownBar = document.getElementById(`own_${idx}`);
-      if (ownBar) ownBar.style.background = st.owner !== null ? G.players[st.owner].color : 'transparent';
-
-      const bar = document.getElementById(`bar_${idx}`);
-      if (bar) {
-        bar.innerHTML = '';
-        if (st.hotel) {
-          bar.innerHTML = '<span class="pip-hotel"></span>';
-        } else if (st.houses > 0) {
-          bar.innerHTML = '<span class="pip-house"></span>'.repeat(st.houses);
-        }
-      }
-    });
-  }
-
-  function renderCenterHUD() {
-    document.getElementById('petiAmount').textContent = `RM${fmt(G.petiJackpot)}`;
-    document.getElementById('stockHouses').textContent = `🏠 Stok Rumah: ${G.bankHouses} / ${K1.CONFIG.BANK_MAX_HOUSES}`;
-    document.getElementById('stockHotels').textContent = `🏨 Stok Hotel: ${G.bankHotels} / ${K1.CONFIG.BANK_MAX_HOTELS}`;
-    document.getElementById('die1').textContent = G.lastDice[0];
-    document.getElementById('die2').textContent = G.lastDice[1];
-
-    const cp = curPlayer();
-    if (G.phase === 'GAME_OVER') {
-      const w = G.winnerId !== null ? G.players[G.winnerId] : null;
-      document.getElementById('arenaTurn').textContent = `👑 JUARA: ${w ? w.name : '-'}`;
-      document.getElementById('arenaSub').textContent = 'Permainan Tamat';
-    } else if (cp) {
-      document.getElementById('arenaTurn').textContent = `Giliran: ${cp.name} (P${cp.round})`;
-      document.getElementById('arenaSub').textContent = `Di #${cp.pos} ${TILES[cp.pos].name}${cp.inJail ? ' • ⛓️ PENJARA' : ''}`;
+    // Auto-kemas kini atau tutup modal apabila state berubah (penting untuk Online Guest)
+    const modalOpen = !document.getElementById('modalBg').classList.contains('hidden');
+    if (modalOpen) {
+      if (activeModalKind === 'manage') openManageAssetsModal();
+      else if (activeModalKind === 'rent' && !G.pendingRent) closeModal();
+      else if (activeModalKind === 'barter_in' && !G.pendingBarter) closeModal();
     }
   }
 
@@ -2836,8 +2805,9 @@
   // =========================================================================
   // 9. SEMUA MODAL INTERAKTIF (KAT. 1–5, BARTER, URUS ASET, BANCIAN, GERAN)
   // =========================================================================
-  function openModal({ bannerBg = 'linear-gradient(135deg,#1e293b,#0f172a)', icon = '📌', title = '', sub = '', bodyHtml = '', footerHtml = '', closable = true }) {
+  function openModal({ bannerBg = 'linear-gradient(135deg,#1e293b,#0f172a)', icon = '📌', title = '', sub = '', bodyHtml = '', footerHtml = '', closable = true, kind = 'generic' }) {
     modalClosable = closable;
+    activeModalKind = kind;
     document.getElementById('modalBox').innerHTML = `
       <div class="modal-banner" style="background:${bannerBg};">
         <div class="m-ico">${icon}</div>
@@ -2849,60 +2819,12 @@
     `;
     document.getElementById('modalBg').classList.remove('hidden');
   }
-  window.closeModal = function () { document.getElementById('modalBg').classList.add('hidden'); };
-
-  // --- A. SURAT HAKMILIK / INFO PETAK ---
-  window.openTileDeedModal = function (idx) {
-    const t = TILES[idx];
-    if (!t) return;
-    if (!isOwnable(t)) {
-      openModal({
-        bannerBg: 'linear-gradient(135deg, #1e3a8a, #0f172a)',
-        icon: t.icon || '📍',
-        title: `#${t.idx} • ${t.name}`,
-        sub: t.group || 'Petak Papan 20×20',
-        bodyHtml: `<div class="desc-box">${esc(t.desc || '')}</div>`,
-        footerHtml: `<button class="btn btn-sec" onclick="closeModal()">Tutup</button>`
-      });
-      return;
-    }
-
-    const st = G ? G.props[idx] : null;
-    const owner = st && st.owner !== null ? G.players[st.owner] : null;
-    let rows = '';
-    let bg = t.color || '#0284c7';
-
-    if (t.type === 'land') {
-      rows = `
-        <div class="stat-row"><span>Harga Beli Tanah</span><strong>RM${fmt(t.price)}</strong></div>
-        <div class="stat-row"><span>Sewa Tanah Kosong (1/2${t.landRent[2] ? '/3' : ''})</span><strong>${t.landRent.map((r) => `RM${fmt(r)}`).join(' / ')}</strong></div>
-        <div class="stat-row"><span>Sewa 1 / 2 Rumah</span><strong>RM${fmt(t.houseRent[0])} / RM${fmt(t.houseRent[1])}</strong></div>
-        <div class="stat-row"><span>Sewa 3 / 4 Rumah</span><strong>RM${fmt(t.houseRent[2])} / RM${fmt(t.houseRent[3])}</strong></div>
-        <div class="stat-row"><span>Sewa Hotel 🏨</span><strong style="color:#fde047;">RM${fmt(t.hotelRent)}</strong></div>
-        <div class="stat-row"><span>Kos Bina 1 Rumah / Hotel</span><strong>RM${fmt(t.buildCost)} (Jual 50%: RM${fmt(t.sellBuildingPrice)})</strong></div>
-      `;
-    } else {
-      const deed = K2.getDeedSummary(idx);
-      rows = `<div class="stat-row"><span>Harga Beli</span><strong>RM${fmt(deed.price)}</strong></div>` +
-        deed.tiers.map((tr) => `<div class="stat-row"><span>${tr.label}</span><strong>RM${fmt(tr.rent)}</strong></div>`).join('');
-    }
-
-    const ownTxt = owner
-      ? `${esc(owner.name)} ${st.mortgaged ? '(🔴 GADAI)' : (st.hotel ? '• 🏨 Hotel' : (st.houses ? `• 🏠×${st.houses}` : ''))}${st.frozenRounds > 0 ? ` • 🧊 Beku (${st.frozenRounds}P)` : ''}`
-      : 'Belum Dimiliki (Bank)';
-
-    openModal({
-      bannerBg: `linear-gradient(135deg, ${bg}, #0f172a)`,
-      icon: t.icon || '📜',
-      title: `${t.name} (#${t.idx})`,
-      sub: `${t.group} • ${t.road || t.fullName || ''}`,
-      bodyHtml: `
-        ${rows}
-        <div class="stat-row"><span>Gadaian (50%) / Faedah (20%)</span><strong>RM${fmt(t.mortgage)} / RM${fmt(t.interest)} (Tebus RM${fmt(t.redeemCost)})</strong></div>
-        <div class="stat-row"><span>Status Pemilik</span><strong style="color:#86efac;">${ownTxt}</strong></div>
-      `,
-      footerHtml: `<button class="btn btn-sec" onclick="closeModal()">Tutup</button>`
-    });
+  window.closeModal = function () {
+    activeModalKind = null;
+    document.getElementById('modalBg').classList.add('hidden');
+  };
+  window.handleModalBgClick = function (e) {
+    if (e.target === e.currentTarget && modalClosable) window.closeModal();
   };
 
   // --- B. POPUP BIL SEWA (TERMASUK E06 PAS VIP KALIS SEWA) ---
@@ -2921,6 +2843,7 @@
       title: 'BIL BAYARAN SEWA',
       sub: `${tile.name} (#${tile.idx}) • ${tile.group}`,
       closable: false,
+      kind: 'rent',
       bodyHtml: `
         <div class="stat-row"><span>Penyewa</span><strong>${esc(payer.name)}</strong></div>
         <div class="stat-row"><span>Pemilik</span><strong style="color:#86efac;">${esc(owner.name)}</strong></div>
@@ -3324,6 +3247,7 @@
       icon: '🏠',
       title: `URUS ASET — ${p.name}`,
       sub: `Tunai: RM${fmt(p.cash)} • Jual Bangunan 50% • Gadai 50% / Tebus +20%`,
+      kind: 'manage',
       bodyHtml: `${loanHtml}${listHtml}`,
       footerHtml: `${debtBtn}<button class="btn btn-sec" onclick="closeModal()">Tutup</button>`
     });
@@ -3505,6 +3429,7 @@
       title: `TAWARAN BARTER UNTUK ${toP.name.toUpperCase()}`,
       sub: `Daripada ${fromP.name} — Terima atau Tolak`,
       closable: false,
+      kind: 'barter_in',
       bodyHtml: `
         <div class="stat-row"><span>${esc(fromP.name)} Tawarkan</span><strong style="color:#86efac;">${esc(fmtSide(b.myCash, b.myPropIds, b.myShield, b.myJail))}</strong></div>
         <div class="stat-row"><span>${esc(toP.name)} Serahkan</span><strong style="color:#fde047;">${esc(fmtSide(b.theirCash, b.theirPropIds, b.theirShield, b.theirJail))}</strong></div>
