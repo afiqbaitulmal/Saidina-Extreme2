@@ -2624,6 +2624,69 @@
     }
   }
 
+  /** Kemas kini bar warna pemilik, ikon rumah/hotel, status GADAI & BEKU pada semua 80 petak. */
+  function renderBoardVisuals() {
+    Object.entries(G.props).forEach(([idxStr, st]) => {
+      const idx = Number(idxStr);
+      const el = tileElements[idx];
+      const ownEl = document.getElementById(`own_${idx}`);
+      const barEl = document.getElementById(`bar_${idx}`);
+
+      if (ownEl) {
+        ownEl.style.background = st.owner !== null && G.players[st.owner]
+          ? G.players[st.owner].color
+          : 'transparent';
+      }
+
+      if (barEl) {
+        if (st.hotel) {
+          barEl.innerHTML = '<span class="pip-hotel" title="Hotel"></span>';
+        } else if (st.houses > 0) {
+          barEl.innerHTML = '<span class="pip-house" title="Rumah"></span>'.repeat(st.houses);
+        } else {
+          barEl.innerHTML = '';
+        }
+      }
+
+      if (el) {
+        el.classList.toggle('mortgaged', Boolean(st.mortgaged));
+        el.classList.toggle('frozen', (st.frozenRounds || 0) > 0);
+      }
+    });
+  }
+
+  /** Kemas kini Peti Tabung Jackpot, Dadu D12, giliran semasa & stok Rumah/Hotel di tengah papan. */
+  function renderCenterHUD() {
+    const p = curPlayer();
+    const petiEl = document.getElementById('petiAmount');
+    if (petiEl) petiEl.textContent = `RM${fmt(G.petiJackpot || 0)}`;
+
+    const hEl = document.getElementById('stockHouses');
+    const htEl = document.getElementById('stockHotels');
+    if (hEl) hEl.textContent = `🏠 Stok Rumah: ${G.bankHouses} / ${K1.CONFIG.BANK_MAX_HOUSES}`;
+    if (htEl) htEl.textContent = `🏨 Stok Hotel: ${G.bankHotels} / ${K1.CONFIG.BANK_MAX_HOTELS}`;
+
+    if (!isAnimating && Array.isArray(G.lastDice)) {
+      const d1 = document.getElementById('die1');
+      const d2 = document.getElementById('die2');
+      if (d1) d1.textContent = G.lastDice[0];
+      if (d2) d2.textContent = G.lastDice[1];
+    }
+
+    const turnEl = document.getElementById('arenaTurn');
+    const subEl = document.getElementById('arenaSub');
+    if (turnEl && subEl) {
+      if (G.phase === 'GAME_OVER' && G.winnerId !== null) {
+        const w = G.players[G.winnerId];
+        turnEl.textContent = `👑 JUARA: ${w ? w.name : '-'}`;
+        subEl.textContent = 'Permainan Tamat • Tahniah kepada pemenang!';
+      } else if (p) {
+        turnEl.textContent = `Giliran: ${p.name} (P${p.round})`;
+        subEl.textContent = `Lokasi: #${p.pos} ${TILES[p.pos].name} • Tunai: RM${fmt(p.cash)}`;
+      }
+    }
+  }
+
   function renderPlayersSidebar() {
     const wrap = document.getElementById('playersList');
     const alive = activePlayers();
@@ -2825,6 +2888,62 @@
   };
   window.handleModalBgClick = function (e) {
     if (e.target === e.currentTarget && modalClosable) window.closeModal();
+  };
+
+  // --- A. SURAT HAKMILIK / INFO PETAK (KLIK MANA-MANA PETAK PAPAN) ---
+  window.openTileDeedModal = function (idx) {
+    const t = TILES[idx];
+    if (!t) return;
+
+    const st = G && G.props ? G.props[idx] : null;
+    const owner = st && st.owner !== null && G.players[st.owner] ? G.players[st.owner] : null;
+    let bodyHtml = '';
+    let bannerBg = 'linear-gradient(135deg, #1e293b, #0f172a)';
+
+    if (t.type === 'land') {
+      bannerBg = `linear-gradient(135deg, ${t.color}, #0f172a)`;
+      const statusTxt = !owner
+        ? 'Milik Bank (Kosong)'
+        : `${esc(owner.name)} • ${st.mortgaged ? '🔴 GADAI' : (st.hotel ? '🏨 Hotel' : (st.houses > 0 ? `🏠×${st.houses}` : 'Aktif'))}${st.frozenRounds > 0 ? ` • 🧊(${st.frozenRounds}P)` : ''}`;
+      const landRentTxt = t.landRent.map((r, i) => `${i + 1} Tapak: RM${fmt(r)}`).join(' • ');
+      const houseRentTxt = t.houseRent.map((r, i) => `🏠×${i + 1}: RM${fmt(r)}`).join('<br>');
+
+      bodyHtml = `
+        <div class="stat-row"><span>Status Hakmilik</span><strong style="color:#fde047;">${statusTxt}</strong></div>
+        <div class="stat-row"><span>Harga Beli</span><strong>RM${fmt(t.price)}</strong></div>
+        <div class="stat-row"><span>Gadaian (50%) / Tebus (+20%)</span><strong>RM${fmt(t.mortgage)} / RM${fmt(t.redeemCost)}</strong></div>
+        <div class="stat-row"><span>Harga 1 Rumah / Hotel</span><strong>RM${fmt(t.buildCost)} (Jual 50%: RM${fmt(t.sellBuildingPrice)})</strong></div>
+        <div class="desc-box">
+          <strong>Sewa Tanah Kosong:</strong><br>${landRentTxt}<br><br>
+          <strong>Sewa Bangunan:</strong><br>${houseRentTxt}<br>
+          <strong style="color:#86efac;">🏨 Hotel: RM${fmt(t.hotelRent)}</strong>
+        </div>
+      `;
+    } else if (isOwnable(t)) {
+      bannerBg = `linear-gradient(135deg, ${t.color || '#0284c7'}, #0f172a)`;
+      const statusTxt = !owner
+        ? 'Milik Bank (Kosong)'
+        : `${esc(owner.name)} • ${st.mortgaged ? '🔴 GADAI' : 'Aktif'}${st.frozenRounds > 0 ? ` • 🧊(${st.frozenRounds}P)` : ''}`;
+      const tiersHtml = (t.rentTable || []).map((r, i) => `Miliki ${i + 1} ${t.group}: <strong>RM${fmt(r)}</strong>`).join('<br>');
+
+      bodyHtml = `
+        <div class="stat-row"><span>Status Hakmilik</span><strong style="color:#fde047;">${statusTxt}</strong></div>
+        <div class="stat-row"><span>Harga Beli</span><strong>RM${fmt(t.price)}</strong></div>
+        <div class="stat-row"><span>Gadaian (50%) / Tebus (+20%)</span><strong>RM${fmt(t.mortgage)} / RM${fmt(t.redeemCost)}</strong></div>
+        <div class="desc-box"><strong>Jadual Sewa Bertingkat:</strong><br>${tiersHtml}</div>
+      `;
+    } else {
+      bodyHtml = `<div class="desc-box">${esc(t.desc || 'Petak papan SAIDINA EXTREME 20×20.')}</div>`;
+    }
+
+    openModal({
+      bannerBg,
+      icon: t.icon || '🏙️',
+      title: `#${t.idx} ${t.name}`,
+      sub: t.group || 'Petak Papan 20×20',
+      bodyHtml,
+      footerHtml: `<button class="btn btn-sec" onclick="closeModal()">Tutup</button>`
+    });
   };
 
   // --- B. POPUP BIL SEWA (TERMASUK E06 PAS VIP KALIS SEWA) ---
